@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the config: `local:<path>`, `s3:<bucket>[/<prefix>]`, or a path that starts with `/` or `.`.
   A destination name still takes priority. A local location must exist.
 
+### Fixed
+
+- A URI written in `uri_env` instead of a variable name no longer prints its password. The
+  error masks the credentials and tells you to put the URI in `uri`.
+
 ## [0.8.0] - 2026-11-24
 
 ### Added

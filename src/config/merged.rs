@@ -176,6 +176,14 @@ where
                 if let Some(uri) = literal.filter(|s| !s.is_empty()) {
                     return Ok(Some(Secret::new(uri.to_string())));
                 }
+                // 이름 자리에 URI를 넣은 흔한 실수 — 그대로 찍으면 비밀번호가 출력에 남는다.
+                if env_name.contains("://") {
+                    let shown = crate::cli::output::redact_uri(env_name);
+                    return Err(XBackupError::Config(crate::tr!(
+                        "'{shown}' is a URI, not an environment variable name: put it in uri (read_uri), or set uri_env (read_uri_env) to the name of a variable that holds it",
+                        "'{shown}'는 환경변수 이름이 아니라 URI입니다: uri(read_uri)에 적거나, uri_env(read_uri_env)에는 URI를 담은 환경변수의 이름을 적으세요"
+                    )));
+                }
                 return Err(XBackupError::Config(crate::tr!(
                     "secret environment variable '{env_name}' is not set (or give a URI directly)",
                     "시크릿 환경변수 '{env_name}'가 설정되지 않았습니다(또는 직접 URI로 지정)"
@@ -410,6 +418,25 @@ bucket = "db-backups"
         )
         .unwrap();
         assert_eq!(cfg.resolved_uri.unwrap().expose(), "mongodb://literal/db");
+    }
+
+    /// uri_env에 환경변수 이름 대신 URI를 넣으면, 오류 문구가 자격증명을 가리고 `uri`를 안내한다.
+    #[test]
+    fn uri_in_uri_env_is_reported_without_credentials() {
+        let toml = "[profiles.p.source]\nuri_env = \"mysql://root:s3cr3t-pw@db-host:3306/app\"\n";
+        let err = ResolvedConfig::build_with(
+            MergeInput {
+                config_toml: Some(toml),
+                profile_name: "p",
+                overrides: &[],
+            },
+            lookup(&[]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(!err.contains("s3cr3t-pw"), "{err}");
+        assert!(err.contains("mysql://***@db-host:3306/app"), "{err}");
+        assert!(err.contains("uri"), "{err}");
     }
 
     /// read_uri(복제본)가 해석되어 effective_read_uri가 그것을, 주 소스는 primary를 유지한다.
