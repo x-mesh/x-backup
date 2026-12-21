@@ -262,9 +262,9 @@ pub struct RestoreArgs {
     /// 같은 config.toml 안의 프로파일 이름. `--target`과 택일. 예: `--profile mongo --target-profile dr`.
     #[arg(long, value_name = "NAME")]
     pub target_profile: Option<String>,
-    /// 어느 destination에서 읽을지(멀티 destination일 때). 이름 또는 `type#idx`.
-    /// 미지정 시 primary(첫 destination).
-    #[arg(long, value_name = "NAME")]
+    /// 어느 백업 위치에서 읽을지. destination 이름이나 `type#idx`, 또는 설정에 없는 위치
+    /// (`local:<경로>`, `s3:<버킷>[/<prefix>]`, `/`·`.`으로 시작하는 경로). 미지정 시 primary.
+    #[arg(long, value_name = "NAME|LOCATION")]
     pub from: Option<String>,
     /// PITR 목표 시점(RFC 3339 UTC wall-clock). 이하 최대 oplog ts로 내림 매핑(FR-3).
     #[arg(long, value_name = "TIMESTAMP")]
@@ -339,9 +339,9 @@ pub struct ListArgs {
     /// 결과를 JSON으로 출력한다.
     #[arg(long)]
     pub json: bool,
-    /// 어느 destination을 읽을지(멀티 destination일 때). 이름 또는 `type#idx`.
-    /// 미지정 시 primary(첫 destination).
-    #[arg(long, value_name = "NAME")]
+    /// 어느 백업 위치를 읽을지. destination 이름이나 `type#idx`, 또는 설정에 없는 위치
+    /// (`local:<경로>`, `s3:<버킷>[/<prefix>]`, `/`·`.`으로 시작하는 경로). 미지정 시 primary.
+    #[arg(long, value_name = "NAME|LOCATION")]
     pub from: Option<String>,
 }
 
@@ -378,9 +378,9 @@ pub struct VerifyArgs {
     /// 결과를 기계 판독 JSON으로 출력한다.
     #[arg(long)]
     pub json: bool,
-    /// 어느 destination을 읽을지(멀티 destination일 때). 이름 또는 `type#idx`.
-    /// 미지정 시 primary(첫 destination).
-    #[arg(long, value_name = "NAME")]
+    /// 어느 백업 위치를 읽을지. destination 이름이나 `type#idx`, 또는 설정에 없는 위치
+    /// (`local:<경로>`, `s3:<버킷>[/<prefix>]`, `/`·`.`으로 시작하는 경로). 미지정 시 primary.
+    #[arg(long, value_name = "NAME|LOCATION")]
     pub from: Option<String>,
 }
 
@@ -414,9 +414,9 @@ pub struct PruneArgs {
     /// 계획·결과를 기계 판독 JSON으로 출력한다(stdout 한 덩어리). 사람용 출력은 억제된다.
     #[arg(long)]
     pub json: bool,
-    /// 어느 destination을 읽을지(멀티 destination일 때). 이름 또는 `type#idx`.
-    /// 미지정 시 primary(첫 destination).
-    #[arg(long, value_name = "NAME")]
+    /// 어느 백업 위치를 읽을지. destination 이름이나 `type#idx`, 또는 설정에 없는 위치
+    /// (`local:<경로>`, `s3:<버킷>[/<prefix>]`, `/`·`.`으로 시작하는 경로). 미지정 시 primary.
+    #[arg(long, value_name = "NAME|LOCATION")]
     pub from: Option<String>,
 }
 

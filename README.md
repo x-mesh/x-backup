@@ -392,6 +392,19 @@ fails; if a secondary fails the backup still succeeds with exit 4 (warning) nami
 failed destination. `restore`, `list`, `prune`, and `verify` use the primary by default. Use
 `--from <name>` to select a specific replica. Run `prune` once for each destination.
 
+`--from` also accepts a location that is not in the config. Use it to read backups that you
+copied or moved to a different place:
+
+```bash
+x-backup list    --profile prod --from /mnt/old-backups
+x-backup restore --profile prod --from local:/mnt/old-backups --target mysql://host/restored --force
+x-backup verify  --id <backup-id> --from s3:archive-bucket/2026
+```
+
+x-backup reads the value as a location when no destination has that name and the value starts
+with `local:`, `s3:`, `/`, or `.`. A local location must exist. An `s3:` location uses the endpoint,
+region, and credentials of the first S3 destination in the profile.
+
 ### Backup engine
 
 Each profile picks how it reads and writes MongoDB with `mode.engine`. The default is
