@@ -96,6 +96,14 @@ grep -qxF "$linux_toolchain" <<<"$installed_toolchains" || \
   die "cross가 마운트할 툴체인 없음(활성 채널: $toolchain_channel) — 먼저: rustup toolchain install $linux_toolchain --force-non-host --profile minimal"
 ok "cross 툴체인 확인: $linux_toolchain"
 
+# (d) 호스트 ~/.cargo/config.toml의 build.build-dir(예: ~/.cache/cargo-build/...)은 cross
+#     컨테이너 안에서 만들 수 없어 `failed to create directory ... Permission denied`로 죽는다
+#     (v0.9.0 릴리스에서 실제로 관측). cross 호출에만 컨테이너에 마운트되는 target/ 아래를
+#     쓰게 한다. darwin 빌드는 호스트 설정과 캐시를 그대로 쓴다.
+default_cross_build_dir='{workspace-root}/target/cross-build-dir'
+CROSS_BUILD_DIR="${CROSS_BUILD_DIR:-$default_cross_build_dir}"
+cross_passthrough="CARGO_BUILD_BUILD_DIR${CROSS_BUILD_ENV_PASSTHROUGH:+,$CROSS_BUILD_ENV_PASSTHROUGH}"
+
 # clean 트리·원격 태그는 실제 게시에만 필요(dry-run은 빌드·패키징만 검증).
 if [ "$DRY_RUN" = 0 ]; then
   gh auth status >/dev/null 2>&1 || die "gh 인증 필요: gh auth login"
@@ -113,7 +121,8 @@ for entry in "${TARGETS[@]}"; do
   IFS='|' read -r name triple builder <<<"$entry"
   say "build $name ($triple) via $builder"
   if [ "$builder" = cross ]; then
-    cross build --release --target "$triple"
+    CARGO_BUILD_BUILD_DIR="$CROSS_BUILD_DIR" CROSS_BUILD_ENV_PASSTHROUGH="$cross_passthrough" \
+      cross build --release --target "$triple"
   else
     rustup target list --installed 2>/dev/null | grep -qx "$triple" || rustup target add "$triple"
     cargo build --release --target "$triple"
