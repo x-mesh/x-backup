@@ -183,7 +183,12 @@ pub(crate) fn store_location(
         overrides: &collect_overrides_from_process(),
     })
     .ok()
-    .and_then(|r| r.profile.select_destination(from).ok().cloned())
+    .and_then(|r| {
+        r.profile
+            .select_destination(from)
+            .ok()
+            .map(|d| d.into_owned())
+    })
     .map(|d| match d.r#type.as_deref() {
         Some("local") => d
             .path

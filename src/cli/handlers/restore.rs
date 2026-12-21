@@ -121,8 +121,8 @@ pub async fn handle(
         mode,
     );
     // 백업을 읽어올 store 위치(list의 `store:`와 동일 의미) — 선택 대상이 어느 저장소인지 명시.
-    let store_label =
-        store_location_label(resolved.profile.select_destination(args.from.as_deref())?);
+    let store_dest = resolved.profile.select_destination(args.from.as_deref())?;
+    let store_label = store_location_label(&store_dest);
     crate::cli::output::print_backup_store(&store_label, mode);
     // 복구가 어느 host로 들어가는지 명시(자격증명 마스킹) — in-place 기본값이라 운영 DB
     // 오버라이트 사고를 막는다. 대상 출처(--target / --target-profile / 프로파일 source)도 함께 보인다.
@@ -1477,7 +1477,7 @@ fn select_restore_storage(
              소스로, 이 프로파일을 대상으로 지정하세요:\n  \
              x-backup restore --profile <백업프로파일> --target-profile {profile_name}")));
     }
-    from_config(dest)
+    from_config(&dest)
 }
 
 /// destination의 사람용 위치 라벨(local 경로 / s3 버킷) — `list`의 `store:` 표기와 일관.

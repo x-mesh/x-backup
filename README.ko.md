@@ -385,6 +385,19 @@ credentials_env = "S3_CREDS"
 exit 4(경고)로 실패한 destination을 알린다. `restore`·`list`·`prune`·`verify`는 기본적으로
 primary를 쓰고, `--from <name>`으로 특정 복제본을 고른다. 보존 정리는 위치마다 따로 돌린다.
 
+`--from`에는 설정에 없는 위치도 줄 수 있다. 다른 곳으로 복사하거나 옮긴 백업을 프로파일을
+늘리지 않고 읽을 때 쓴다.
+
+```bash
+x-backup list    --profile prod --from /mnt/old-backups
+x-backup restore --profile prod --from local:/mnt/old-backups --target mysql://host/restored --force
+x-backup verify  --id <backup-id> --from s3:archive-bucket/2026
+```
+
+같은 이름의 destination이 없고 값이 `local:`, `s3:`, `/`, `.` 중 하나로 시작하면 위치로 읽는다.
+로컬 위치는 이미 있어야 한다(오타로 빈 디렉터리가 생기지 않게). `s3:` 위치는 프로파일의 첫
+S3 destination에서 endpoint·region·자격증명을 이어받는다.
+
 ### 백업 엔진
 
 프로파일마다 `mode.engine`으로 MongoDB를 읽고 쓰는 방식을 고른다. 기본값은 `native`로,

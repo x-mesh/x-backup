@@ -6,6 +6,7 @@
 //!
 //! 시크릿은 평문으로 담지 않는다 — `uri_env`/`credentials_env`로 env 변수명만 보관한다.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -156,31 +157,100 @@ impl Profile {
         self.destinations.is_empty() && self.destination.r#type.is_none()
     }
 
-    /// `from`(destination `name` 또는 `type#idx` 라벨)으로 백업 위치를 고른다. 미지정이면
-    /// 첫(primary) 위치다.
+    /// `from`으로 백업 위치를 고른다. 미지정이면 첫(primary) 위치다.
     ///
-    /// `restore`·`list`·`prune`의 `--from`이 같은 규칙으로 고르도록 한 곳에 둔다. 단일 필드
-    /// `destination`만 읽으면 `[[profile.x.dest]]`로 위치를 여럿 둔 프로파일에서 그 필드가 비어
-    /// 있어 명령이 "destination.type이 없다"로 실패한다.
-    pub fn select_destination(&self, from: Option<&str>) -> Result<&DestinationConfig> {
+    /// `from`은 destination `name`이나 `type#idx` 라벨을 먼저 찾고, 맞는 것이 없으면 위치로
+    /// 해석한다: `local:<경로>`, `s3:<버킷>[/<prefix>]`, `/`나 `.`으로 시작하는 로컬 경로.
+    /// 설정에 없는 곳에 둔 백업을 프로파일을 늘리지 않고 읽기 위해서다. 이름을 먼저 보므로
+    /// 기존 `--from <이름>` 동작은 바뀌지 않는다.
+    ///
+    /// `restore`·`list`·`verify`·`prune`의 `--from`이 같은 규칙으로 고르도록 한 곳에 둔다. 단일
+    /// 필드 `destination`만 읽으면 `[[profile.x.dest]]`로 위치를 여럿 둔 프로파일에서 그 필드가
+    /// 비어 있어 명령이 "destination.type이 없다"로 실패한다.
+    pub fn select_destination(&self, from: Option<&str>) -> Result<Cow<'_, DestinationConfig>> {
         let dests = self.effective_destinations();
-        match from {
-            None => Ok(dests[0]),
-            Some(name) => dests
-                .iter()
-                .enumerate()
-                .find(|(i, d)| d.name.as_deref() == Some(name) || d.label(*i) == name)
-                .map(|(_, d)| *d)
-                .ok_or_else(|| {
-                    let avail: Vec<String> =
-                        dests.iter().enumerate().map(|(i, d)| d.label(i)).collect();
-                    XBackupError::Config(crate::tr!(
-                        "no destination matches --from '{name}' (available: {})",
-                        "--from '{name}'에 해당하는 destination이 없습니다(가용: {})",
-                        avail.join(", ")
-                    ))
-                }),
+        let Some(name) = from else {
+            return Ok(Cow::Borrowed(dests[0]));
+        };
+        if let Some(d) = dests
+            .iter()
+            .enumerate()
+            .find(|(i, d)| d.name.as_deref() == Some(name) || d.label(*i) == name)
+            .map(|(_, d)| *d)
+        {
+            return Ok(Cow::Borrowed(d));
         }
+        if let Some(location) = self.destination_at(name)? {
+            return Ok(Cow::Owned(location));
+        }
+        let avail: Vec<String> = dests.iter().enumerate().map(|(i, d)| d.label(i)).collect();
+        Err(XBackupError::Config(crate::tr!(
+            "no destination matches --from '{name}' (available: {}; or give a location: local:<path>, s3:<bucket>, /<path>)",
+            "--from '{name}'에 해당하는 destination이 없습니다(가용: {}; 위치를 주려면 local:<경로>, s3:<버킷>, /<경로>)",
+            avail.join(", ")
+        )))
+    }
+
+    /// `--from`에 준 위치를 destination으로 만든다. 위치 형식이 아니면 `None`이다.
+    ///
+    /// 백업을 읽는 위치이므로 로컬 경로가 없으면 오류로 낸다. 그대로 두면 storage가 빈
+    /// 디렉터리를 만들고 "백업 없음"으로 끝나, 경로 오타가 드러나지 않는다.
+    /// `s3:`는 버킷·prefix만 바꾸고 endpoint·region·자격증명 env는 프로파일의 첫 s3
+    /// destination에서 이어받는다.
+    fn destination_at(&self, location: &str) -> Result<Option<DestinationConfig>> {
+        let local_path = if let Some(rest) = location.strip_prefix("local:") {
+            Some(rest)
+        } else if location.starts_with('/') || location.starts_with('.') {
+            Some(location)
+        } else {
+            None
+        };
+        if let Some(path) = local_path {
+            if path.is_empty() {
+                return Err(XBackupError::Config(crate::tr!(
+                    "--from '{location}': the local path is empty",
+                    "--from '{location}': local 경로가 비었습니다"
+                )));
+            }
+            if !Path::new(path).is_dir() {
+                return Err(XBackupError::Config(crate::tr!(
+                    "--from '{location}': no backup directory at {path}",
+                    "--from '{location}': {path}에 백업 디렉터리가 없습니다"
+                )));
+            }
+            return Ok(Some(DestinationConfig {
+                name: None,
+                r#type: Some("local".to_string()),
+                path: Some(path.to_string()),
+                s3: None,
+            }));
+        }
+        let Some(rest) = location.strip_prefix("s3:") else {
+            return Ok(None);
+        };
+        let (bucket, prefix) = match rest.split_once('/') {
+            Some((b, p)) => (b, Some(p)),
+            None => (rest, None),
+        };
+        if bucket.is_empty() {
+            return Err(XBackupError::Config(crate::tr!(
+                "--from '{location}': the s3 bucket is empty",
+                "--from '{location}': s3 버킷이 비었습니다"
+            )));
+        }
+        let mut s3 = self
+            .effective_destinations()
+            .into_iter()
+            .find_map(|d| d.s3.clone())
+            .unwrap_or_default();
+        s3.bucket = Some(bucket.to_string());
+        s3.prefix = prefix.filter(|p| !p.is_empty()).map(str::to_string);
+        Ok(Some(DestinationConfig {
+            name: None,
+            r#type: Some("s3".to_string()),
+            path: None,
+            s3: Some(s3),
+        }))
     }
 }
 
@@ -573,6 +643,93 @@ dest = "local:/srv/b"
         );
         let err = profile.select_destination(Some("nope")).unwrap_err();
         assert!(err.to_string().contains("primary, local#1"), "{err}");
+    }
+
+    fn local_profile() -> Config {
+        Config::from_toml_str(
+            r#"
+[profile.p]
+uri_env = "P_URI"
+dest = "local:/srv/configured"
+"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn select_destination_reads_a_local_location_not_in_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().to_string();
+        let cfg = local_profile();
+        let profile = cfg.profile("p").unwrap();
+        for from in [format!("local:{path}"), path.clone()] {
+            let dest = profile.select_destination(Some(&from)).unwrap();
+            assert_eq!(dest.r#type.as_deref(), Some("local"), "{from}");
+            assert_eq!(dest.path.as_deref(), Some(path.as_str()), "{from}");
+        }
+        let dest = profile.select_destination(Some(".")).unwrap();
+        assert_eq!(dest.path.as_deref(), Some("."));
+    }
+
+    #[test]
+    fn select_destination_rejects_a_missing_local_location() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("typo").to_string_lossy().to_string();
+        let cfg = local_profile();
+        let profile = cfg.profile("p").unwrap();
+        let err = profile.select_destination(Some(&missing)).unwrap_err();
+        assert!(err.to_string().contains("typo"), "{err}");
+        assert!(!dir.path().join("typo").exists());
+        let err = profile.select_destination(Some("local:")).unwrap_err();
+        assert!(err.to_string().contains("local:"), "{err}");
+    }
+
+    #[test]
+    fn select_destination_s3_location_keeps_endpoint_and_credentials() {
+        let cfg = Config::from_toml_str(
+            r#"
+[profile.p]
+uri_env = "P_URI"
+dest = "s3:configured/old"
+s3_endpoint = "https://s3.example.com"
+s3_creds = "S3_CREDS"
+"#,
+        )
+        .unwrap();
+        let profile = cfg.profile("p").unwrap();
+        let dest = profile.select_destination(Some("s3:other/x")).unwrap();
+        let s3 = dest.s3.as_ref().unwrap();
+        assert_eq!(dest.r#type.as_deref(), Some("s3"));
+        assert_eq!(s3.bucket.as_deref(), Some("other"));
+        assert_eq!(s3.prefix.as_deref(), Some("x"));
+        assert_eq!(s3.endpoint.as_deref(), Some("https://s3.example.com"));
+        assert_eq!(s3.credentials_env.as_deref(), Some("S3_CREDS"));
+        let dest = profile.select_destination(Some("s3:other")).unwrap();
+        assert_eq!(dest.s3.as_ref().unwrap().prefix, None);
+        assert!(profile.select_destination(Some("s3:")).is_err());
+    }
+
+    #[test]
+    fn select_destination_prefers_a_configured_name_over_a_location() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().to_string();
+        let cfg = Config::from_toml_str(&format!(
+            r#"
+[profile.p]
+uri_env = "P_URI"
+
+[[profile.p.dest]]
+dest = "local:/srv/a"
+
+[[profile.p.dest]]
+name = "{path}"
+dest = "local:/srv/b"
+"#
+        ))
+        .unwrap();
+        let profile = cfg.profile("p").unwrap();
+        let dest = profile.select_destination(Some(&path)).unwrap();
+        assert_eq!(dest.path.as_deref(), Some("/srv/b"));
     }
 
     fn sharing(text: &str, name: &str) -> Vec<String> {
